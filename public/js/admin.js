@@ -342,7 +342,10 @@
             <td style="font-weight:600;">${escapeHtml(r.customer_name)} 様</td>
             <td>${r.people_count}名</td>
             <td>${formatYen(r.total_price)}</td>
-            <td><span class="status-badge status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span></td>
+            <td>
+              <span class="status-badge status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
+              ${r.reminder_sent_at ? '<span class="reminder-badge">リマインド済</span>' : ''}
+            </td>
             <td>
               <button type="button" class="btn btn-secondary btn-sm open-detail-btn" data-reservation-id="${escapeHtml(r.id)}">
                 詳細・対応
@@ -363,7 +366,10 @@
           >
             <div class="res-mobile-head">
               <span class="res-mobile-datetime">${escapeHtml(r.reservation_date)} <strong>${escapeHtml(r.time_slot)}</strong></span>
-              <span class="status-badge status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
+              <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+                <span class="status-badge status-${escapeHtml(r.status)}">${escapeHtml(r.status)}</span>
+                ${r.reminder_sent_at ? '<span class="reminder-badge">リマインド済</span>' : ''}
+              </span>
             </div>
             <div class="res-mobile-customer">
               <span>${escapeHtml(r.customer_name)} 様</span>
@@ -400,8 +406,15 @@
       ? `<a href="mailto:${escapeHtml(reservation.customer_email)}">${escapeHtml(reservation.customer_email)}</a>`
       : '<span style="color:var(--text-muted);">未登録（電話予約等）</span>';
 
+    const reminderHtml = reservation.reminder_sent_at
+      ? `<span class="reminder-badge" style="margin-left:0;">送信済</span> ${escapeHtml(formatDateTimeJa(reservation.reminder_sent_at))}`
+      : reservation.customer_email
+        ? '<span style="color:var(--text-muted);">未送信</span>'
+        : '<span style="color:var(--text-muted);">送信対象外（メール未登録）</span>';
+
     body.innerHTML = `
       <div class="detail-item"><dt>ステータス</dt><dd><span class="status-badge status-${escapeHtml(reservation.status)}">${escapeHtml(reservation.status)}</span></dd></div>
+      <div class="detail-item"><dt>前日リマインド</dt><dd>${reminderHtml}</dd></div>
       <div class="detail-item"><dt>体験メニュー</dt><dd><strong>${escapeHtml(reservation.content_title)}</strong></dd></div>
       <div class="detail-item"><dt>予約日時</dt><dd><strong>${formatDateJa(reservation.reservation_date)} ${escapeHtml(reservation.time_slot)}</strong></dd></div>
       <div class="detail-item"><dt>参加人数</dt><dd>${reservation.people_count}名</dd></div>
@@ -414,10 +427,13 @@
     `;
 
     const acceptBtn = document.getElementById('btn-accept-reservation');
+    const reminderBtn = document.getElementById('btn-send-reminder');
     const visitedBtn = document.getElementById('btn-visited-reservation');
     const cancelBtn = document.getElementById('btn-cancel-reservation');
 
     acceptBtn.disabled = reservation.status === '確定' || reservation.status === '来店済';
+    reminderBtn.disabled = reservation.status !== '確定' || !String(reservation.customer_email || '').trim();
+    reminderBtn.textContent = reservation.reminder_sent_at ? 'リマインド再送' : 'リマインド送信';
     visitedBtn.disabled = reservation.status === '来店済' || reservation.status === 'キャンセル';
     cancelBtn.disabled = reservation.status === 'キャンセル';
 
@@ -1388,6 +1404,46 @@
 
     document.getElementById('res-refresh-btn').addEventListener('click', loadReservations);
 
+    document.getElementById('send-tomorrow-reminders-btn').addEventListener('click', async () => {
+      try {
+        const preview = await apiFetch('/api/admin/reminders/preview');
+        if (preview.pendingWithEmail === 0) {
+          showToast(
+            `${preview.targetDate} の未送信リマインド対象はありません（送信済:${preview.alreadySent}件 / メール未登録:${preview.noEmail}件）`,
+            'default'
+          );
+          return;
+        }
+        openConfirmDialog({
+          title: '明日のリマインド一括送信',
+          message: `${formatDateJa(preview.targetDate)} の未送信「確定」予約へリマインドメールを送信しますか？`,
+          summaryHtml: `
+            送信対象：<strong>${preview.pendingWithEmail}件</strong><br/>
+            （送信済：${preview.alreadySent}件 ／ メール未登録：${preview.noEmail}件）
+          `,
+          yesClass: 'btn-primary',
+          onConfirm: async () => {
+            const res = await apiFetch('/api/admin/reminders/send', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ targetDate: preview.targetDate }),
+            });
+            let msg = `リマインド送信完了：${res.sentCount}件送信`;
+            if (res.skippedMailNotConfiguredCount > 0) {
+              msg += `（メール未設定スキップ:${res.skippedMailNotConfiguredCount}件）`;
+            }
+            if (res.failedCount > 0) {
+              msg += `（失敗:${res.failedCount}件）`;
+            }
+            showToast(msg, res.failedCount > 0 ? 'error' : 'success');
+            await loadReservations();
+          },
+        });
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
     document.getElementById('add-manual-res-btn').addEventListener('click', () => {
       openReservationEditModal(null, state.selectedResDate);
     });
@@ -1506,6 +1562,39 @@
         `,
         yesClass: 'btn-success',
         onConfirm: () => updateReservationStatus(r, '確定', { sendConfirmationEmail: true }),
+      });
+    });
+
+    // 予約詳細モーダル：リマインド個別送信（2段階確認）
+    document.getElementById('btn-send-reminder').addEventListener('click', () => {
+      const r = state.activeReservation;
+      if (!r) return;
+      const isResend = Boolean(r.reminder_sent_at);
+      openConfirmDialog({
+        title: isResend ? 'リマインドメールの再送確認' : 'リマインドメール送信の確認',
+        message: isResend
+          ? 'すでに送信済みの予約です。お客様へ前日リマインドメールを再送しますか？'
+          : 'このお客様へ前日リマインドメールを送信しますか？',
+        summaryHtml: `
+          <strong>${escapeHtml(r.content_title)}</strong><br/>
+          日時：${formatDateJa(r.reservation_date)} ${escapeHtml(r.time_slot)}<br/>
+          お客様：${escapeHtml(r.customer_name)} 様（${escapeHtml(r.customer_email)}）
+        `,
+        yesClass: 'btn-primary',
+        onConfirm: async () => {
+          const res = await apiFetch(`/api/admin/reservations/${encodeURIComponent(r.id)}/reminder`, {
+            method: 'POST',
+          });
+          if (res.mail?.sent) {
+            showToast('お客様へ前日リマインドメールを送信しました。', 'success');
+          } else if (res.mail?.skipped) {
+            showToast('メール未設定のため送信はスキップされました。', 'error');
+          } else {
+            showToast('リマインドメール送信でエラーが発生しました。', 'error');
+          }
+          document.getElementById('reservation-modal').classList.add('hidden');
+          await loadReservations();
+        },
       });
     });
 

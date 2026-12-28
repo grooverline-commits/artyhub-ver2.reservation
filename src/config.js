@@ -6,6 +6,14 @@ const RESERVATION_STATUSES = ['未対応', '確定', '来店済', 'キャンセ�
 const rawSupabaseUrl = (process.env.SUPABASE_URL || '').trim();
 const rawSupabaseKey = (process.env.SUPABASE_KEY || '').trim();
 const rawGaMeasurementId = (process.env.GA_MEASUREMENT_ID || '').trim();
+const rawCronSecret = (process.env.CRON_SECRET || '').trim();
+const rawReminderHour = process.env.REMINDER_HOUR_JST;
+const parsedReminderHour =
+  rawReminderHour !== undefined && rawReminderHour !== '' ? Number(rawReminderHour) : 18;
+const reminderHourJst =
+  Number.isInteger(parsedReminderHour) && parsedReminderHour >= 0 && parsedReminderHour <= 23
+    ? parsedReminderHour
+    : 18;
 
 const isPlaceholder = (val) =>
   !val ||
@@ -24,6 +32,8 @@ const config = {
   port: Number(process.env.PORT) || 3000,
   nodeEnv: process.env.NODE_ENV || 'development',
   storeName: (process.env.STORE_NAME || 'ARTYHUB 長野').trim(),
+  storeAddress: (process.env.STORE_ADDRESS || '長野市篠ノ井布施五明2071').trim(),
+  storePhone: (process.env.STORE_PHONE || '070-3196-9463').trim(),
   storeNotifyEmail: (process.env.STORE_NOTIFY_EMAIL || 'artyhub.info@gmail.com').trim(),
   supabaseUrl: rawSupabaseUrl,
   supabaseKey: rawSupabaseKey,
@@ -33,6 +43,8 @@ const config = {
   gmailUser: (process.env.GMAIL_USER || '').trim(),
   gmailPass: (process.env.GMAIL_PASS || '').trim(),
   gaMeasurementId: validGaMeasurementId,
+  cronSecret: rawCronSecret,
+  reminderHourJst,
   TIME_SLOTS,
   RESERVATION_STATUSES,
   isSupabaseConfigured: !isPlaceholder(rawSupabaseUrl) && !isPlaceholder(rawSupabaseKey),
@@ -41,6 +53,7 @@ const config = {
     Boolean((process.env.GMAIL_PASS || '').trim()) &&
     !(process.env.GMAIL_PASS || '').includes('your-gmail-app-password'),
   isGaConfigured: Boolean(validGaMeasurementId),
+  isCronConfigured: Boolean(rawCronSecret),
 };
 
 module.exports = config;

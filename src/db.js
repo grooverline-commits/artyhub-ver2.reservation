@@ -505,7 +505,13 @@ async function createReservation(payload) {
   }
 
   const now = new Date().toISOString();
-  const item = { id: crypto.randomUUID(), ...record, created_at: now, updated_at: now };
+  const item = {
+    id: crypto.randomUUID(),
+    ...record,
+    reminder_sent_at: null,
+    created_at: now,
+    updated_at: now,
+  };
   mem.reservations.push(item);
   return item;
 }
@@ -557,6 +563,62 @@ async function updateReservationStatus(id, status) {
   mem.reservations[idx] = {
     ...mem.reservations[idx],
     status,
+    updated_at: new Date().toISOString(),
+  };
+  return mem.reservations[idx];
+}
+
+async function listPendingReminders(targetDate) {
+  if (supabase) {
+    const { data } = await runSupabaseWithRetry(
+      () =>
+        supabase
+          .from('reservations')
+          .select('*')
+          .eq('reservation_date', targetDate)
+          .eq('status', '確定')
+          .is('reminder_sent_at', null)
+          .order('time_slot', { ascending: true })
+          .order('created_at', { ascending: true }),
+      'リマインド対象予約の取得に失敗しました'
+    );
+    return data || [];
+  }
+
+  return mem.reservations
+    .filter(
+      (r) =>
+        r.reservation_date === targetDate &&
+        r.status === '確定' &&
+        !r.reminder_sent_at
+    )
+    .sort(
+      (a, b) =>
+        a.time_slot.localeCompare(b.time_slot) ||
+        a.created_at.localeCompare(b.created_at)
+    );
+}
+
+async function markReminderSent(id, sentAtIso = new Date().toISOString()) {
+  if (supabase) {
+    const { data } = await runSupabaseWithRetry(
+      () =>
+        supabase
+          .from('reservations')
+          .update({ reminder_sent_at: sentAtIso })
+          .eq('id', id)
+          .select()
+          .maybeSingle(),
+      'リマインド送信日時の記録に失敗しました'
+    );
+    return data;
+  }
+
+  const idx = mem.reservations.findIndex((r) => r.id === id);
+  if (idx === -1) return null;
+  mem.reservations[idx] = {
+    ...mem.reservations[idx],
+    reminder_sent_at: sentAtIso,
     updated_at: new Date().toISOString(),
   };
   return mem.reservations[idx];
@@ -712,6 +774,8 @@ module.exports = {
   createReservation,
   updateReservation,
   updateReservationStatus,
+  listPendingReminders,
+  markReminderSent,
   listExternalLinks,
   createExternalLink,
   updateExternalLink,

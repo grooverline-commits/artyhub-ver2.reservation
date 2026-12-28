@@ -147,6 +147,9 @@
           <div class="card-header">
             <h2 class="card-title" id="res-list-title">当月の予約一覧</h2>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button type="button" id="send-tomorrow-reminders-btn" class="btn btn-secondary btn-sm">
+                📩 明日のリマインド送信
+              </button>
               <button type="button" id="res-add-selected-date-btn" class="btn btn-accent btn-sm">
                 ＋ この日に電話予約を追加
               </button>
@@ -302,6 +305,9 @@
         </button>
         <button type="button" id="btn-accept-reservation" class="btn btn-success">
           予約を受け入れる
+        </button>
+        <button type="button" id="btn-send-reminder" class="btn btn-secondary">
+          リマインド送信
         </button>
         <button type="button" id="btn-visited-reservation" class="btn btn-info">
           来店済にする

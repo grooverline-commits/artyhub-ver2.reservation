@@ -4,6 +4,7 @@ const config = require('../config');
 const auth = require('../auth');
 const db = require('../db');
 const mailer = require('../mailer');
+const reminders = require('../reminders');
 const {
   isValidDateString,
   isValidTimeString,
@@ -641,6 +642,56 @@ router.delete('/links/:id', async (req, res, next) => {
       return res.status(404).json({ error: '対象のリンクが見つかりません。' });
     }
     res.json({ deleted: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// 5. 前日リマインドメール確認・手動送信API
+// ============================================================================
+router.get('/reminders/preview', async (req, res, next) => {
+  try {
+    const rawDate = req.query.date;
+    let targetDate;
+    if (rawDate !== undefined && rawDate !== '') {
+      if (!isValidDateString(String(rawDate))) {
+        return res.status(400).json({ error: 'date は YYYY-MM-DD 形式で指定してください。' });
+      }
+      targetDate = String(rawDate);
+    }
+    const summary = await reminders.getTomorrowReminderSummary(
+      targetDate ? { targetDate } : undefined
+    );
+    res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reminders/send', async (req, res, next) => {
+  try {
+    const rawDate = req.body?.targetDate;
+    let targetDate;
+    if (rawDate !== undefined && rawDate !== '') {
+      if (!isValidDateString(String(rawDate))) {
+        return res.status(400).json({ error: 'targetDate は YYYY-MM-DD 形式で指定してください。' });
+      }
+      targetDate = String(rawDate);
+    }
+    const result = await reminders.runTomorrowReminders(
+      targetDate ? { targetDate } : undefined
+    );
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reservations/:id/reminder', async (req, res, next) => {
+  try {
+    const result = await reminders.sendSingleReminder(req.params.id);
+    res.json(result);
   } catch (err) {
     next(err);
   }

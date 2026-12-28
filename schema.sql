@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS public.contents (
   title TEXT NOT NULL,
   image_url TEXT NOT NULL DEFAULT '',
   price INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0),
+  min_people_per_group INTEGER NOT NULL DEFAULT 1 CHECK (min_people_per_group >= 1),
   max_people_per_group INTEGER NOT NULL DEFAULT 4 CHECK (max_people_per_group >= 1),
   description TEXT NOT NULL DEFAULT '',
   -- 例: [{"time":"10:00","max_groups":2},{"time":"13:00","max_groups":2}]
@@ -26,6 +27,10 @@ CREATE TABLE IF NOT EXISTS public.contents (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- 既存テーブルに min_people_per_group カラムが未追加の場合のための安全マイグレーション
+ALTER TABLE public.contents
+  ADD COLUMN IF NOT EXISTS min_people_per_group INTEGER NOT NULL DEFAULT 1 CHECK (min_people_per_group >= 1);
 
 COMMENT ON TABLE public.contents IS 'ワークショップ商材・コンテンツマスタ';
 COMMENT ON COLUMN public.contents.default_time_slots IS '7時間帯候補のうち有効な時間と最大組数のJSON配列';
@@ -69,11 +74,16 @@ CREATE TABLE IF NOT EXISTS public.reservations (
   status TEXT NOT NULL DEFAULT '未対応'
     CHECK (status IN ('未対応', '確定', '来店済', 'キャンセル')),
   notes TEXT NOT NULL DEFAULT '',
+  reminder_sent_at TIMESTAMPTZ DEFAULT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 COMMENT ON TABLE public.reservations IS 'お客様からのワークショップ予約データ';
+
+-- 既存テーブルに reminder_sent_at カラムが未追加の場合のための安全マイグレーション
+ALTER TABLE public.reservations
+  ADD COLUMN IF NOT EXISTS reminder_sent_at TIMESTAMPTZ DEFAULT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_reservations_date
   ON public.reservations (reservation_date);
@@ -83,6 +93,9 @@ CREATE INDEX IF NOT EXISTS idx_reservations_availability
 
 CREATE INDEX IF NOT EXISTS idx_reservations_status
   ON public.reservations (status);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_reminder
+  ON public.reservations (reservation_date, status, reminder_sent_at);
 
 -- ----------------------------------------------------------------------------
 -- 4. external_links（SNS・外部リンク集）

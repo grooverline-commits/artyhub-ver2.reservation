@@ -3,8 +3,10 @@ const path = require('path');
 const express = require('express');
 const config = require('./src/config');
 const db = require('./src/db');
+const reminders = require('./src/reminders');
 const publicRoutes = require('./src/routes/public');
 const adminRoutes = require('./src/routes/admin');
+const cronRoutes = require('./src/routes/cron');
 
 const app = express();
 
@@ -58,12 +60,14 @@ app.get('/healthz', (req, res) => {
     storageMode: db.isSupabaseMode ? 'supabase' : 'memory-demo',
     mailConfigured: config.isMailConfigured,
     gaConfigured: config.isGaConfigured,
+    cronConfigured: config.isCronConfigured,
   });
 });
 
 // APIルーティング
 app.use('/api', publicRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/cron', cronRoutes);
 
 // API 404ハンドラ
 app.use('/api', (req, res) => {
@@ -106,9 +110,17 @@ if (require.main === module) {
           : '無効（GA_MEASUREMENT_ID 未設定）'
       }`
     );
+    console.log(
+      ` Cron認証   : ${
+        config.isCronConfigured
+          ? '設定済（/api/cron/reminders 有効）'
+          : '未設定（CRON_SECRET を設定すると外部定期実行が有効になります）'
+      }`
+    );
     if (config.isDefaultAdminPassword) {
       console.log(' [注意] ADMIN_PASSWORD が未設定のためデフォルトパスワード (admin1234) が使用されています。');
     }
+    reminders.startInProcessReminderScheduler();
     console.log('====================================================');
   });
 }

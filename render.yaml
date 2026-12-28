@@ -10,6 +10,10 @@ services:
         value: production
       - key: STORE_NAME
         value: ARTYHUB 長野
+      - key: STORE_ADDRESS
+        value: 長野市篠ノ井布施五明2071
+      - key: STORE_PHONE
+        value: 070-3196-9463
       - key: STORE_NOTIFY_EMAIL
         value: artyhub.info@gmail.com
       - key: SUPABASE_STORAGE_BUCKET
@@ -23,4 +27,8 @@ services:
       - key: GMAIL_USER
         sync: false
       - key: GMAIL_PASS
+        sync: false
+      - key: GA_MEASUREMENT_ID
+        sync: false
+      - key: CRON_SECRET
         sync: false

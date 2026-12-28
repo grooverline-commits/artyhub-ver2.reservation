@@ -31,6 +31,18 @@ function formatDateJa(dateStr) {
   return `${y}年${m}月${d}日（${wd}）`;
 }
 
+function buildStoreSignature() {
+  const lines = [
+    '----------------------------------------',
+    `${config.storeName}`,
+  ];
+  if (config.storeAddress) lines.push(`住所：${config.storeAddress}`);
+  if (config.storePhone) lines.push(`電話：${config.storePhone}`);
+  lines.push(`Email: ${config.storeNotifyEmail}`);
+  lines.push('----------------------------------------');
+  return lines;
+}
+
 async function safeSendMail(mailOptions, label) {
   const client = getTransporter();
   if (!client) {
@@ -112,10 +124,7 @@ async function sendCustomerPendingEmail(reservation, content) {
     '',
     '※ ご不明な点やキャンセル・変更のご連絡は、下記メールアドレスまでお問い合わせください。',
     '',
-    '----------------------------------------',
-    `${config.storeName}`,
-    `Email: ${config.storeNotifyEmail}`,
-    '----------------------------------------',
+    ...buildStoreSignature(),
   ].join('\n');
 
   return safeSendMail(
@@ -152,10 +161,7 @@ async function sendCustomerConfirmedEmail(reservation, content) {
     '',
     '※ やむを得ず日程変更やキャンセルをご希望の場合は、お早めに下記までご連絡ください。',
     '',
-    '----------------------------------------',
-    `${config.storeName}`,
-    `Email: ${config.storeNotifyEmail}`,
-    '----------------------------------------',
+    ...buildStoreSignature(),
   ].join('\n');
 
   return safeSendMail(
@@ -189,10 +195,7 @@ async function sendCustomerCancelledEmail(reservation, content) {
     'また別の日程でのご参加をスタッフ一同、心よりお待ちしております。',
     'ご不明な点がございましたら、下記メールアドレスまでお気軽にお問い合わせください。',
     '',
-    '----------------------------------------',
-    `${config.storeName}`,
-    `Email: ${config.storeNotifyEmail}`,
-    '----------------------------------------',
+    ...buildStoreSignature(),
   ].join('\n');
 
   return safeSendMail(
@@ -206,11 +209,50 @@ async function sendCustomerCancelledEmail(reservation, content) {
   );
 }
 
+async function sendCustomerReminderEmail(reservation, content) {
+  const title = content?.title || reservation.content_title || 'ワークショップ体験';
+  const subject = `【${config.storeName}】明日のご予約のご案内（前日リマインド）`;
+
+  const text = [
+    `${reservation.customer_name} 様`,
+    '',
+    `明日は ${config.storeName} のワークショップ体験のご予約日となっております。`,
+    '念のため、ご予約内容をご案内いたします。',
+    '',
+    '========================================',
+    `■ 体験メニュー：${title}`,
+    `■ ご予約日時　：${formatDateJa(reservation.reservation_date)} ${reservation.time_slot}`,
+    `■ ご参加人数　：${reservation.people_count}名`,
+    `■ 合計金額　　：${formatYen(reservation.total_price)}`,
+    `■ 備考　　　　：${reservation.notes || 'なし'}`,
+    '========================================',
+    '',
+    '当日は開始時間の5〜10分前を目安にお越しいただけますとスムーズです。',
+    '',
+    '※ やむを得ずキャンセル・日程変更・遅刻される場合は、お早めに下記のお電話またはメールまでご連絡ください。',
+    '',
+    'スタッフ一同、お会いできるのを心より楽しみにしております。',
+    '',
+    ...buildStoreSignature(),
+  ].join('\n');
+
+  return safeSendMail(
+    {
+      to: reservation.customer_email,
+      replyTo: config.storeNotifyEmail,
+      subject,
+      text,
+    },
+    'お客様宛・前日リマインドメール'
+  );
+}
+
 module.exports = {
   sendStoreNewReservationEmail,
   sendCustomerPendingEmail,
   sendCustomerConfirmedEmail,
   sendCustomerCancelledEmail,
+  sendCustomerReminderEmail,
   formatDateJa,
   formatYen,
 };
