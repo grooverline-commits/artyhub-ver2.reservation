@@ -1,3 +1,5 @@
+const config = require('./config');
+
 /**
  * HH:MM 形式（00:00〜23:59）の時刻文字列チェック
  */
@@ -65,6 +67,7 @@ function computeDayAvailability({
   dailySchedule,
   reservationsForDay,
   todayJST = getTodayJST(),
+  maxGroupsPerSlot = config.maxGroupsPerSlot,
 }) {
   const isPast = targetDate < todayJST;
   const hasOverride = Boolean(dailySchedule);
@@ -84,10 +87,12 @@ function computeDayAvailability({
 
   const slots = configuredSlots.map((slot) => {
     const bookedGroups = bookedCountByTime.get(slot.time) || 0;
-    const remainingGroups = Math.max(0, slot.max_groups - bookedGroups);
+    const effectiveMaxGroups =
+      maxGroupsPerSlot > 0 ? Math.min(slot.max_groups, maxGroupsPerSlot) : slot.max_groups;
+    const remainingGroups = Math.max(0, effectiveMaxGroups - bookedGroups);
     return {
       time: slot.time,
-      max_groups: slot.max_groups,
+      max_groups: effectiveMaxGroups,
       booked_groups: bookedGroups,
       remaining_groups: isPast ? 0 : remainingGroups,
       is_available: !isPast && remainingGroups > 0,
@@ -132,6 +137,7 @@ function computeMonthAvailability({
   dailySchedules,
   reservations,
   todayJST = getTodayJST(),
+  maxGroupsPerSlot = config.maxGroupsPerSlot,
 }) {
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const scheduleMap = new Map();
@@ -157,6 +163,7 @@ function computeMonthAvailability({
       dailySchedule: scheduleMap.get(dateStr) || null,
       reservationsForDay: reservationsByDate.get(dateStr) || [],
       todayJST,
+      maxGroupsPerSlot,
     });
     days.push(dayInfo);
   }

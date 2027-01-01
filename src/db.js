@@ -430,6 +430,25 @@ async function deleteDailySchedule(contentId, targetDate) {
   return true;
 }
 
+async function deleteDailySchedulesByDate(targetDate) {
+  if (supabase) {
+    const { data } = await runSupabaseWithRetry(
+      () =>
+        supabase
+          .from('daily_schedules')
+          .delete()
+          .eq('target_date', targetDate)
+          .select('id'),
+      '日別スケジュールの一括削除に失敗しました'
+    );
+    return Array.isArray(data) ? data.length : 0;
+  }
+
+  const before = mem.daily_schedules.length;
+  mem.daily_schedules = mem.daily_schedules.filter((d) => d.target_date !== targetDate);
+  return before - mem.daily_schedules.length;
+}
+
 // ============================================================================
 // 3. reservations（予約データ）
 // ============================================================================
@@ -769,6 +788,7 @@ module.exports = {
   getDailySchedule,
   upsertDailySchedule,
   deleteDailySchedule,
+  deleteDailySchedulesByDate,
   listReservations,
   getReservationById,
   createReservation,

@@ -832,6 +832,20 @@ textarea.form-control {
   align-items: start;
 }
 
+.apply-all-toggle-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  font-weight: 700;
+  margin-bottom: 10px;
+  cursor: pointer;
+}
+
 .closed-toggle-box {
   display: flex;
   align-items: center;

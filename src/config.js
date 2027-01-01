@@ -14,6 +14,15 @@ const reminderHourJst =
   Number.isInteger(parsedReminderHour) && parsedReminderHour >= 0 && parsedReminderHour <= 23
     ? parsedReminderHour
     : 18;
+const rawMaxGroupsPerSlot = process.env.MAX_GROUPS_PER_SLOT;
+const parsedMaxGroupsPerSlot =
+  rawMaxGroupsPerSlot !== undefined && rawMaxGroupsPerSlot !== ''
+    ? Number(rawMaxGroupsPerSlot)
+    : 1;
+const maxGroupsPerSlot =
+  Number.isInteger(parsedMaxGroupsPerSlot) && parsedMaxGroupsPerSlot >= 0
+    ? parsedMaxGroupsPerSlot
+    : 1;
 
 const isPlaceholder = (val) =>
   !val ||
@@ -45,6 +54,7 @@ const config = {
   gaMeasurementId: validGaMeasurementId,
   cronSecret: rawCronSecret,
   reminderHourJst,
+  maxGroupsPerSlot,
   TIME_SLOTS,
   RESERVATION_STATUSES,
   isSupabaseConfigured: !isPlaceholder(rawSupabaseUrl) && !isPlaceholder(rawSupabaseKey),

@@ -132,12 +132,19 @@
     document.getElementById('admin-store-title').textContent = `${state.storeName} 管理画面`;
 
     const envPills = document.getElementById('env-pills');
+    const maxGroupsText =
+      sessionInfo.maxGroupsPerSlot > 0
+        ? `同時上限: ${sessionInfo.maxGroupsPerSlot}組`
+        : '同時上限: 商材別設定';
     envPills.innerHTML = `
       <span class="env-pill ${sessionInfo.isSupabaseMode ? 'ok' : 'warn'}">
         DB: ${sessionInfo.isSupabaseMode ? 'Supabase 接続中' : 'ローカルデモモード'}
       </span>
       <span class="env-pill ${sessionInfo.isMailConfigured ? 'ok' : 'warn'}">
         メール: ${sessionInfo.isMailConfigured ? 'Gmail SMTP 有効' : '未設定（送信スキップ）'}
+      </span>
+      <span class="env-pill ok">
+        ${escapeHtml(maxGroupsText)}
       </span>
     `;
 
@@ -653,7 +660,7 @@
   // --------------------------------------------------------------------------
   const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-  function createSlotRowElement({ time = '10:00', maxGroups = 2, enabled = true, booked = 0, disabled = false }) {
+  function createSlotRowElement({ time = '10:00', maxGroups = 1, enabled = true, booked = 0, disabled = false }) {
     const row = document.createElement('div');
     const isEnabled = !disabled && enabled;
     row.className = `slot-config-item ${isEnabled ? 'is-enabled' : ''}`;
@@ -684,7 +691,7 @@
           class="slot-groups-input"
           min="1"
           max="30"
-          value="${Number(maxGroups) || 2}"
+          value="${Number(maxGroups) || 1}"
           ${isEnabled ? '' : 'disabled'}
           aria-label="最大組数"
         />
@@ -734,7 +741,7 @@
         seen.add(s.time);
         rowsData.push({
           time: s.time,
-          maxGroups: s.max_groups || 2,
+          maxGroups: s.max_groups || 1,
           enabled: true,
           booked: bookedByTime ? bookedByTime[s.time] || 0 : 0,
         });
@@ -746,7 +753,7 @@
             if (!seen.has(time) && bookedByTime[time] > 0) {
               rowsData.push({
                 time,
-                maxGroups: 2,
+                maxGroups: 1,
                 enabled: false,
                 booked: bookedByTime[time],
               });
@@ -758,7 +765,7 @@
       for (const time of state.timeSlots) {
         rowsData.push({
           time,
-          maxGroups: 2,
+          maxGroups: 1,
           enabled: false,
           booked: bookedByTime ? bookedByTime[time] || 0 : 0,
         });
@@ -805,7 +812,7 @@
     const suggested = suggestNextSlotTime(containerId);
     const row = createSlotRowElement({
       time: suggested,
-      maxGroups: 2,
+      maxGroups: 1,
       enabled: true,
       booked: 0,
       disabled: false,
@@ -976,9 +983,9 @@
       document.getElementById('content-is-active').checked = true;
       updateImagePreview('');
       renderSlotConfigurator('content-slots-config', [
-        { time: '10:00', max_groups: 2 },
-        { time: '13:00', max_groups: 2 },
-        { time: '16:00', max_groups: 2 },
+        { time: '10:00', max_groups: 1 },
+        { time: '13:00', max_groups: 1 },
+        { time: '16:00', max_groups: 1 },
       ]);
     }
     updateDescCounter();
@@ -988,11 +995,22 @@
   // --------------------------------------------------------------------------
   // タブ3：日別の予約枠変更
   // --------------------------------------------------------------------------
+  function updateDailyActionLabels() {
+    const applyAll = document.getElementById('daily-apply-all-checkbox').checked;
+    document.getElementById('daily-save-btn').textContent = applyAll
+      ? '全商材にこの日の設定を保存'
+      : 'この日の設定を保存';
+    document.getElementById('daily-reset-btn').textContent = applyAll
+      ? '全商材を通常設定に戻す'
+      : '通常設定に戻す（上書き解除）';
+  }
+
   function initDailyScheduleTab() {
     const dateInput = document.getElementById('daily-date-input');
     if (!dateInput.value) {
       dateInput.value = getTodayLocalISO();
     }
+    updateDailyActionLabels();
     loadDailySchedulesAndDetail();
   }
 
@@ -1010,8 +1028,52 @@
         return;
       }
 
-      listEl.innerHTML = state.dailySchedules
-        .map((s) => {
+      // 日付単位でグループ化（同じ日付で全商材一括解除しやすくする）
+      const byDate = new Map();
+      for (const s of state.dailySchedules) {
+        if (!byDate.has(s.target_date)) byDate.set(s.target_date, []);
+        byDate.get(s.target_date).push(s);
+      }
+
+      const sortedDates = Array.from(byDate.keys()).sort();
+      listEl.innerHTML = sortedDates
+        .map((dateStr) => {
+          const items = byDate.get(dateStr);
+          const allClosed = items.every(
+            (s) => !s.custom_time_slots || s.custom_time_slots.length === 0
+          );
+          const isAllContents =
+            state.contents.length > 0 && items.length >= state.contents.length;
+
+          if (items.length > 1) {
+            const firstSlots = items[0].custom_time_slots || [];
+            const summary = allClosed
+              ? '<span class="status-badge status-キャンセル">受付停止</span>'
+              : firstSlots
+                  .map((sl) => `<span class="slot-tag">${escapeHtml(sl.time)}(${sl.max_groups}組)</span>`)
+                  .join(' ');
+            const scopeLabel = isAllContents
+              ? `全商材（${items.length}件）`
+              : `${items.length}商材`;
+
+            return `
+              <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                  <div>
+                    <strong>${escapeHtml(dateStr)}</strong>
+                    <span style="font-size:12px;color:var(--primary);font-weight:700;margin-left:6px;">${escapeHtml(scopeLabel)}</span>
+                  </div>
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="btn btn-secondary btn-sm load-daily-btn" data-content-id="${escapeHtml(items[0].content_id)}" data-date="${escapeHtml(dateStr)}" data-apply-all="true">編集</button>
+                    <button type="button" class="btn btn-danger-outline btn-sm del-daily-all-btn" data-date="${escapeHtml(dateStr)}">この日を一括解除</button>
+                  </div>
+                </div>
+                <div class="slot-tags">${summary}</div>
+              </div>
+            `;
+          }
+
+          const s = items[0];
           const isClosed = !s.custom_time_slots || s.custom_time_slots.length === 0;
           const summary = isClosed
             ? '<span class="status-badge status-キャンセル">受付停止</span>'
@@ -1021,13 +1083,13 @@
 
           return `
             <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                 <div>
                   <strong>${escapeHtml(s.target_date)}</strong>
                   <span style="font-size:13px;color:var(--text-muted);margin-left:6px;">${escapeHtml(s.content_title)}</span>
                 </div>
                 <div style="display:flex;gap:6px;">
-                  <button type="button" class="btn btn-secondary btn-sm load-daily-btn" data-content-id="${escapeHtml(s.content_id)}" data-date="${escapeHtml(s.target_date)}">編集</button>
+                  <button type="button" class="btn btn-secondary btn-sm load-daily-btn" data-content-id="${escapeHtml(s.content_id)}" data-date="${escapeHtml(s.target_date)}" data-apply-all="false">編集</button>
                   <button type="button" class="btn btn-danger-outline btn-sm del-daily-btn" data-content-id="${escapeHtml(s.content_id)}" data-date="${escapeHtml(s.target_date)}">解除</button>
                 </div>
               </div>
@@ -1041,6 +1103,9 @@
         btn.addEventListener('click', () => {
           document.getElementById('daily-content-select').value = btn.dataset.contentId;
           document.getElementById('daily-date-input').value = btn.dataset.date;
+          document.getElementById('daily-apply-all-checkbox').checked =
+            btn.dataset.applyAll === 'true';
+          updateDailyActionLabels();
           loadDailyScheduleDetail();
         });
       });
@@ -1053,6 +1118,21 @@
               { method: 'DELETE' }
             );
             showToast('日別の上書き設定を解除しました。', 'success');
+            await loadDailySchedulesAndDetail();
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      });
+
+      listEl.querySelectorAll('.del-daily-all-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            await apiFetch(
+              `/api/admin/daily-schedules?date=${encodeURIComponent(btn.dataset.date)}&applyAll=true`,
+              { method: 'DELETE' }
+            );
+            showToast(`${btn.dataset.date} の全商材の上書き設定を解除しました。`, 'success');
             await loadDailySchedulesAndDetail();
           } catch (err) {
             showToast(err.message, 'error');
@@ -1623,6 +1703,27 @@
     });
 
     // タブ2：商材管理イベント
+    document.getElementById('sync-all-max-groups-btn').addEventListener('click', () => {
+      if (!state.contents.length) {
+        showToast('商材が登録されていません。', 'error');
+        return;
+      }
+      openConfirmDialog({
+        title: '全商材の最大組数を統一',
+        message: `登録済みの全${state.contents.length}商材のすべての時間帯を「最大1組」に統一しますか？`,
+        summaryHtml: '※ 1部屋1組運用のため、うっかり2組以上になっている商材の二重予約設定を一括で修正します。',
+        yesClass: 'btn-primary',
+        onConfirm: async () => {
+          const res = await apiFetch('/api/admin/contents/sync-max-groups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ max_groups: 1 }),
+          });
+          showToast(`全${res.updatedCount}商材の最大組数を「1組」に統一しました。`, 'success');
+          await loadContents();
+        },
+      });
+    });
     document.getElementById('add-content-btn').addEventListener('click', () => openContentModal(null));
     document.getElementById('content-description').addEventListener('input', updateDescCounter);
     document.getElementById('content-image-url').addEventListener('input', (e) => {
@@ -1658,7 +1759,7 @@
     document.getElementById('slots-select-all').addEventListener('click', () => {
       renderSlotConfigurator(
         'content-slots-config',
-        state.timeSlots.map((time) => ({ time, max_groups: 2 }))
+        state.timeSlots.map((time) => ({ time, max_groups: 1 }))
       );
     });
 
@@ -1732,11 +1833,13 @@
       appendNewSlotRow('daily-slots-config');
     });
 
+    document.getElementById('daily-apply-all-checkbox').addEventListener('change', updateDailyActionLabels);
+
     document.getElementById('daily-preset-slots-btn').addEventListener('click', () => {
       if (document.getElementById('daily-closed-checkbox').checked) return;
       renderSlotConfigurator(
         'daily-slots-config',
-        state.timeSlots.map((time) => ({ time, max_groups: 2 }))
+        state.timeSlots.map((time) => ({ time, max_groups: 1 }))
       );
     });
 
@@ -1756,7 +1859,8 @@
       const content_id = document.getElementById('daily-content-select').value;
       const target_date = document.getElementById('daily-date-input').value;
       const isClosed = document.getElementById('daily-closed-checkbox').checked;
-      if (!content_id || !target_date) {
+      const applyAll = document.getElementById('daily-apply-all-checkbox').checked;
+      if (!target_date || (!applyAll && !content_id)) {
         showToast('商材と日付を選択してください。', 'error');
         return;
       }
@@ -1772,15 +1876,31 @@
       }
 
       try {
-        await apiFetch('/api/admin/daily-schedules', {
+        const res = await apiFetch('/api/admin/daily-schedules', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content_id, target_date, custom_time_slots }),
+          body: JSON.stringify({
+            content_id,
+            target_date,
+            custom_time_slots,
+            apply_all_contents: applyAll,
+          }),
         });
-        showToast(
-          isClosed ? `${target_date} を受付停止として保存しました。` : `${target_date} の予約枠を保存しました。`,
-          'success'
-        );
+        if (applyAll) {
+          showToast(
+            isClosed
+              ? `${target_date} を全${res.count}商材で受付停止として保存しました。`
+              : `${target_date} の予約枠を全${res.count}商材に一括保存しました。`,
+            'success'
+          );
+        } else {
+          showToast(
+            isClosed
+              ? `${target_date} を受付停止として保存しました。`
+              : `${target_date} の予約枠を保存しました。`,
+            'success'
+          );
+        }
         await loadDailySchedulesAndDetail();
       } catch (err) {
         showToast(err.message, 'error');
@@ -1790,13 +1910,17 @@
     document.getElementById('daily-reset-btn').addEventListener('click', async () => {
       const contentId = document.getElementById('daily-content-select').value;
       const date = document.getElementById('daily-date-input').value;
-      if (!contentId || !date) return;
+      const applyAll = document.getElementById('daily-apply-all-checkbox').checked;
+      if (!date || (!applyAll && !contentId)) return;
       try {
-        await apiFetch(
-          `/api/admin/daily-schedules?contentId=${encodeURIComponent(contentId)}&date=${encodeURIComponent(date)}`,
-          { method: 'DELETE' }
+        const url = applyAll
+          ? `/api/admin/daily-schedules?date=${encodeURIComponent(date)}&applyAll=true`
+          : `/api/admin/daily-schedules?contentId=${encodeURIComponent(contentId)}&date=${encodeURIComponent(date)}`;
+        await apiFetch(url, { method: 'DELETE' });
+        showToast(
+          applyAll ? `${date} の全商材を通常設定に戻しました。` : '通常設定に戻しました。',
+          'success'
         );
-        showToast('通常設定に戻しました。', 'success');
         await loadDailySchedulesAndDetail();
       } catch (err) {
         showToast(err.message, 'error');

@@ -71,6 +71,7 @@ router.get('/session', (req, res) => {
     statuses: config.RESERVATION_STATUSES,
     isSupabaseMode: db.isSupabaseMode,
     isMailConfigured: config.isMailConfigured,
+    maxGroupsPerSlot: config.maxGroupsPerSlot,
   });
 });
 
@@ -420,6 +421,40 @@ router.get('/contents', async (req, res, next) => {
   }
 });
 
+router.post('/contents/sync-max-groups', async (req, res, next) => {
+  try {
+    const rawVal = req.body?.max_groups;
+    const maxGroups = rawVal === undefined || rawVal === '' ? 1 : Number(rawVal);
+    if (!Number.isInteger(maxGroups) || maxGroups < 1 || maxGroups > 30) {
+      return res.status(400).json({ error: '最大組数は1〜30の整数で指定してください。' });
+    }
+
+    const contents = await db.listContents({ activeOnly: false });
+    let updatedCount = 0;
+
+    for (const c of contents) {
+      const slots = normalizeTimeSlots(c.default_time_slots);
+      const updatedSlots = slots.map((s) => ({ time: s.time, max_groups: maxGroups }));
+      await db.updateContent(c.id, {
+        title: c.title,
+        image_url: c.image_url,
+        price: c.price,
+        min_people_per_group: c.min_people_per_group,
+        max_people_per_group: c.max_people_per_group,
+        description: c.description,
+        default_time_slots: updatedSlots,
+        is_active: c.is_active,
+        sort_order: c.sort_order,
+      });
+      updatedCount += 1;
+    }
+
+    res.json({ updatedCount, maxGroups });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/contents', async (req, res, next) => {
   try {
     const { data, error } = validateContentPayload(req.body);
@@ -545,8 +580,27 @@ router.get('/daily-schedules/detail', async (req, res, next) => {
 
 router.put('/daily-schedules', async (req, res, next) => {
   try {
-    const { content_id, target_date, custom_time_slots } = req.body || {};
-    if (!content_id || !isValidDateString(target_date)) {
+    const { content_id, target_date, custom_time_slots, apply_all_contents } = req.body || {};
+    if (!isValidDateString(target_date)) {
+      return res.status(400).json({ error: '有効な日付（YYYY-MM-DD）を指定してください。' });
+    }
+
+    const normalized = Array.isArray(custom_time_slots)
+      ? normalizeTimeSlots(custom_time_slots)
+      : [];
+
+    if (apply_all_contents === true) {
+      const contents = await db.listContents({ activeOnly: false });
+      if (!contents.length) {
+        return res.status(404).json({ error: '登録されている商材がありません。' });
+      }
+      const schedules = await Promise.all(
+        contents.map((c) => db.upsertDailySchedule(c.id, target_date, normalized))
+      );
+      return res.json({ appliedAll: true, count: schedules.length, schedules });
+    }
+
+    if (!content_id) {
       return res.status(400).json({ error: '商材と有効な日付（YYYY-MM-DD）を指定してください。' });
     }
 
@@ -555,27 +609,32 @@ router.put('/daily-schedules', async (req, res, next) => {
       return res.status(404).json({ error: '対象の商材が見つかりません。' });
     }
 
-    const normalized = Array.isArray(custom_time_slots)
-      ? normalizeTimeSlots(custom_time_slots)
-      : [];
-
     const saved = await db.upsertDailySchedule(content_id, target_date, normalized);
-    res.json({ schedule: saved });
+    return res.json({ appliedAll: false, count: 1, schedule: saved });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 
 router.delete('/daily-schedules', async (req, res, next) => {
   try {
-    const { contentId, date } = req.query;
-    if (!contentId || !isValidDateString(date)) {
+    const { contentId, date, applyAll } = req.query;
+    if (!isValidDateString(date)) {
+      return res.status(400).json({ error: '有効な日付（YYYY-MM-DD）を指定してください。' });
+    }
+
+    if (applyAll === 'true') {
+      const count = await db.deleteDailySchedulesByDate(date);
+      return res.json({ deleted: true, appliedAll: true, count });
+    }
+
+    if (!contentId) {
       return res.status(400).json({ error: '商材IDと日付を指定してください。' });
     }
     await db.deleteDailySchedule(contentId, date);
-    res.json({ deleted: true });
+    return res.json({ deleted: true, appliedAll: false });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 

@@ -32,3 +32,5 @@ services:
         sync: false
       - key: CRON_SECRET
         sync: false
+      - key: MAX_GROUPS_PER_SLOT
+        value: "1"

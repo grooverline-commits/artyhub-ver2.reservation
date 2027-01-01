@@ -190,9 +190,14 @@
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">登録済み商材（ワークショップ体験）</h2>
-            <button type="button" id="add-content-btn" class="btn btn-primary">
-              ＋ 新規商材を追加
-            </button>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button type="button" id="sync-all-max-groups-btn" class="btn btn-secondary">
+                全商材の組数を1組に統一
+              </button>
+              <button type="button" id="add-content-btn" class="btn btn-primary">
+                ＋ 新規商材を追加
+              </button>
+            </div>
           </div>
           <div id="admin-contents-grid" class="admin-contents-grid"></div>
         </div>
@@ -219,6 +224,11 @@
                 <input type="date" id="daily-date-input" class="form-control" />
               </div>
             </div>
+
+            <label class="apply-all-toggle-box">
+              <input type="checkbox" id="daily-apply-all-checkbox" checked />
+              <span>すべての商材に一括適用する（休業日・店舗全体の枠変更におすすめ）</span>
+            </label>
 
             <label class="closed-toggle-box">
               <input type="checkbox" id="daily-closed-checkbox" />
