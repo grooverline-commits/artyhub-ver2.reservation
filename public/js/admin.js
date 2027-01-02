@@ -874,8 +874,9 @@
 
     grid.innerHTML = state.contents
       .map((c) => {
-        const thumbHtml = c.image_url
-          ? `<img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.title)}" />`
+        const displayUrl = c.display_image_url || c.image_url;
+        const thumbHtml = displayUrl
+          ? `<img src="${escapeHtml(displayUrl)}" alt="${escapeHtml(c.title)}" loading="lazy" decoding="async" />`
           : '<span>写真未設定</span>';
         const slotsHtml = (c.default_time_slots || []).length
           ? c.default_time_slots
@@ -953,10 +954,89 @@
     }
   }
 
+  function formatBytesCompact(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)}MB`;
+    if (n >= 1024) return `${Math.round(n / 1024).toLocaleString('ja-JP')}KB`;
+    return `${n}B`;
+  }
+
+  async function compressImageFileInBrowser(file, maxDimension = 1200, quality = 0.82) {
+    if (!file || !file.type || file.type === 'image/gif' || !file.type.startsWith('image/')) {
+      return file;
+    }
+    if (file.size <= 120 * 1024) {
+      return file;
+    }
+
+    let source = null;
+    let objectUrl = null;
+    try {
+      let width = 0;
+      let height = 0;
+      if (typeof createImageBitmap === 'function') {
+        source = await createImageBitmap(file);
+        width = source.width;
+        height = source.height;
+      } else {
+        objectUrl = URL.createObjectURL(file);
+        source = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = objectUrl;
+        });
+        width = source.naturalWidth || source.width;
+        height = source.naturalHeight || source.height;
+      }
+
+      if (!width || !height) return file;
+
+      const scale = Math.min(1, maxDimension / Math.max(width, height));
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+
+      const toBlob = (mime) =>
+        new Promise((resolve) => canvas.toBlob(resolve, mime, quality));
+
+      let blob = await toBlob('image/webp');
+      let ext = '.webp';
+      let outMime = 'image/webp';
+      if (!blob || blob.type !== 'image/webp') {
+        blob = await toBlob('image/jpeg');
+        ext = '.jpg';
+        outMime = 'image/jpeg';
+      }
+
+      if (!blob || blob.size >= file.size) {
+        return file;
+      }
+
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+      return new File([blob], `${baseName}${ext}`, { type: outMime });
+    } catch {
+      return file;
+    } finally {
+      if (source && typeof source.close === 'function') {
+        source.close();
+      }
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  }
+
   function openContentModal(content = null) {
     document.getElementById('content-form-error').classList.add('hidden');
     document.getElementById('content-image-file').value = '';
-    document.getElementById('upload-status-text').textContent = 'JPG/PNG/WebP/GIF（5MBまで）';
+    document.getElementById('upload-status-text').textContent = 'JPG/PNG/WebP/GIF（自動で軽量化されます）';
 
     if (content) {
       document.getElementById('content-modal-title').textContent = '商材を編集';
@@ -969,7 +1049,7 @@
       document.getElementById('content-description').value = content.description || '';
       document.getElementById('content-sort-order').value = content.sort_order ?? 0;
       document.getElementById('content-is-active').checked = content.is_active !== false;
-      updateImagePreview(content.image_url || '');
+      updateImagePreview(content.display_image_url || content.image_url || '');
       renderSlotConfigurator('content-slots-config', content.default_time_slots || [], null, false, {
         usePresetWhenEmpty: true,
       });
@@ -1703,6 +1783,43 @@
     });
 
     // タブ2：商材管理イベント
+    document.getElementById('optimize-all-images-btn').addEventListener('click', () => {
+      if (!state.contents.length) {
+        showToast('商材が登録されていません。', 'error');
+        return;
+      }
+      openConfirmDialog({
+        title: '既存写真を一括軽量化',
+        message: '登録されている商材の写真を自動で軽量WebPに変換・圧縮しますか？',
+        summaryHtml:
+          '※ Supabaseの通信量を大幅に削減します。圧縮後の新しい写真へ自動で差し替え、元の重い写真ファイルは削除します（数秒〜数十秒かかります）。',
+        yesClass: 'btn-primary',
+        onConfirm: async () => {
+          const btn = document.getElementById('optimize-all-images-btn');
+          btn.disabled = true;
+          btn.textContent = '軽量化中...';
+          try {
+            const res = await apiFetch('/api/admin/contents/optimize-images', {
+              method: 'POST',
+            });
+            if (res.optimizedCount > 0) {
+              let msg = `${res.optimizedCount}枚を軽量化しました（${formatBytesCompact(res.totalBeforeBytes)} → ${formatBytesCompact(res.totalAfterBytes)} / ${res.savedPercent}%削減）`;
+              if (res.failedCount > 0) msg += ` ／ 失敗: ${res.failedCount}件`;
+              showToast(msg, res.failedCount > 0 ? 'error' : 'success');
+            } else if (res.failedCount > 0) {
+              showToast(`軽量化に失敗した画像が${res.failedCount}件あります。`, 'error');
+            } else {
+              showToast('すべての写真はすでに軽量化済みです。', 'success');
+            }
+            await loadContents();
+          } finally {
+            btn.disabled = false;
+            btn.textContent = '既存写真を一括軽量化';
+          }
+        },
+      });
+    });
+
     document.getElementById('sync-all-max-groups-btn').addEventListener('click', () => {
       if (!state.contents.length) {
         showToast('商材が登録されていません。', 'error');
@@ -1733,19 +1850,27 @@
     document.getElementById('content-image-file').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      const originalSize = file.size;
       const statusText = document.getElementById('upload-status-text');
-      statusText.textContent = 'アップロード中...';
+      statusText.textContent = '軽量化してアップロード中...';
       try {
+        const compressedFile = await compressImageFileInBrowser(file);
         const fd = new FormData();
-        fd.append('image', file);
+        fd.append('image', compressedFile);
         const res = await apiFetch('/api/admin/upload', {
           method: 'POST',
           body: fd,
         });
         document.getElementById('content-image-url').value = res.url;
-        updateImagePreview(res.url);
-        statusText.textContent = 'アップロード完了！';
-        showToast('画像をアップロードしました。', 'success');
+        updateImagePreview(res.display_url || res.url);
+        const finalBytes = Number(res.optimized_bytes) || compressedFile.size;
+        if (originalSize > 0 && finalBytes < originalSize) {
+          const pct = Math.round(((originalSize - finalBytes) / originalSize) * 100);
+          statusText.textContent = `軽量化してアップロード完了！（${formatBytesCompact(originalSize)} → ${formatBytesCompact(finalBytes)} / ${pct}%削減）`;
+        } else {
+          statusText.textContent = `アップロード完了！（${formatBytesCompact(finalBytes)}）`;
+        }
+        showToast('画像を軽量化してアップロードしました。', 'success');
       } catch (err) {
         statusText.textContent = `失敗: ${err.message}`;
         showToast(err.message, 'error');

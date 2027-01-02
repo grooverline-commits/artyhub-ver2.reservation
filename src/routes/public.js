@@ -2,6 +2,7 @@ const express = require('express');
 const config = require('../config');
 const db = require('../db');
 const mailer = require('../mailer');
+const imageProxy = require('../imageProxy');
 const {
   getTodayJST,
   isValidDateString,
@@ -24,11 +25,18 @@ router.get('/config', (req, res) => {
   });
 });
 
+// 公開画像キャッシュ配信（Renderメモリ/ディスクキャッシュ + 自動WebP圧縮 + 1年ブラウザキャッシュ）
+router.get('/media/content-image/:fileName', imageProxy.createContentImageHandler());
+
 // 公開中の商材一覧
 router.get('/contents', async (req, res, next) => {
   try {
     const contents = await db.listContents({ activeOnly: true });
-    res.json({ contents });
+    const mapped = contents.map((c) => ({
+      ...c,
+      image_url: imageProxy.toAppImageUrl(c.image_url),
+    }));
+    res.json({ contents: mapped });
   } catch (err) {
     next(err);
   }

@@ -191,6 +191,9 @@
           <div class="card-header">
             <h2 class="card-title">登録済み商材（ワークショップ体験）</h2>
             <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button type="button" id="optimize-all-images-btn" class="btn btn-secondary">
+                既存写真を一括軽量化
+              </button>
               <button type="button" id="sync-all-max-groups-btn" class="btn btn-secondary">
                 全商材の組数を1組に統一
               </button>
@@ -488,7 +491,7 @@
             <img id="content-image-preview" class="image-preview hidden" alt="プレビュー" />
             <div style="flex:1;min-width:200px;">
               <input type="file" id="content-image-file" accept="image/jpeg,image/png,image/webp,image/gif" />
-              <div class="form-hint" id="upload-status-text">JPG/PNG/WebP/GIF（5MBまで）</div>
+              <div class="form-hint" id="upload-status-text">JPG/PNG/WebP/GIF（自動で軽量化されます）</div>
             </div>
           </div>
           <input type="url" id="content-image-url" class="form-control" placeholder="または画像URLを直接入力（https://...）" />

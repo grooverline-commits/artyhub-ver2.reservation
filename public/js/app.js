@@ -142,7 +142,7 @@
       .map((c) => {
         const isSelected = c.id === state.selectedContentId;
         const mediaHtml = c.image_url
-          ? `<img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.title)}" loading="lazy" />`
+          ? `<img src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.title)}" loading="lazy" decoding="async" />`
           : `<div class="content-placeholder">
                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
                  <circle cx="13.5" cy="6.5" r="0.5" fill="currentColor"></circle>
@@ -223,6 +223,22 @@
     updateTotalPrice();
   }
 
+  function updateSelectedContentCardUI() {
+    els.contentsGrid.querySelectorAll('.content-card').forEach((card) => {
+      const btn = card.querySelector('.select-content-btn');
+      if (!btn) return;
+      const isSelected = btn.dataset.contentId === state.selectedContentId;
+      card.classList.toggle('is-selected', isSelected);
+      btn.classList.toggle('btn-primary', isSelected);
+      btn.classList.toggle('btn-secondary', !isSelected);
+      btn.textContent = isSelected ? '選択中・空き状況を見る' : 'この体験を予約する';
+    });
+    if (state.selectedContentId) {
+      els.contentSelect.value = state.selectedContentId;
+    }
+    renderSelectedContentMeta();
+  }
+
   async function selectContent(contentId, shouldScroll = false) {
     state.selectedContentId = contentId;
     state.selectedDate = null;
@@ -230,7 +246,11 @@
     els.bookingComplete.classList.add('hidden');
     els.bookingWorkspace.classList.remove('hidden');
 
-    renderContents();
+    if (els.contentsGrid.querySelectorAll('.content-card').length === state.contents.length) {
+      updateSelectedContentCardUI();
+    } else {
+      renderContents();
+    }
     renderSlots();
     updateBookingSummary();
 

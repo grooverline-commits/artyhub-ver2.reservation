@@ -756,6 +756,7 @@ async function uploadImage({ buffer, originalname, mimetype }) {
           .from(config.supabaseStorageBucket)
           .upload(filePath, buffer, {
             contentType: mimetype,
+            cacheControl: '31536000',
             upsert: false,
           }),
       'Supabase Storageへの画像アップロードに失敗しました'
@@ -765,14 +766,48 @@ async function uploadImage({ buffer, originalname, mimetype }) {
       .from(config.supabaseStorageBucket)
       .getPublicUrl(filePath);
 
-    return { url: data.publicUrl, storage: 'supabase' };
+    return { url: data.publicUrl, filePath, storage: 'supabase' };
   }
 
   // ローカルデモモード時は public/uploads に保存
   const uploadDir = path.join(__dirname, '..', 'public', 'uploads');
   fs.mkdirSync(uploadDir, { recursive: true });
   fs.writeFileSync(path.join(uploadDir, fileName), buffer);
-  return { url: `/uploads/${fileName}`, storage: 'local' };
+  return { url: `/uploads/${fileName}`, filePath: fileName, storage: 'local' };
+}
+
+async function downloadStorageImage(objectPath) {
+  if (!supabase || !objectPath) return null;
+  const { data } = await runSupabaseWithRetry(
+    () =>
+      supabase.storage
+        .from(config.supabaseStorageBucket)
+        .download(objectPath),
+    'Supabase Storageからの画像ダウンロードに失敗しました'
+  );
+  if (!data) return null;
+  const arrayBuf = await data.arrayBuffer();
+  return {
+    buffer: Buffer.from(arrayBuf),
+    contentType: data.type || 'application/octet-stream',
+  };
+}
+
+async function deleteStorageImage(objectPath) {
+  if (!supabase || !objectPath) return false;
+  try {
+    const { error } = await supabase.storage
+      .from(config.supabaseStorageBucket)
+      .remove([objectPath]);
+    if (error) {
+      console.warn('[STORAGE DELETE WARN]', objectPath, error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('[STORAGE DELETE WARN]', objectPath, err.message);
+    return false;
+  }
 }
 
 module.exports = {
@@ -801,4 +836,6 @@ module.exports = {
   updateExternalLink,
   deleteExternalLink,
   uploadImage,
+  downloadStorageImage,
+  deleteStorageImage,
 };

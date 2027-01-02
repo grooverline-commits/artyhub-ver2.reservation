@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const config = require('../config');
@@ -5,6 +7,8 @@ const auth = require('../auth');
 const db = require('../db');
 const mailer = require('../mailer');
 const reminders = require('../reminders');
+const imageOptimizer = require('../imageOptimizer');
+const imageProxy = require('../imageProxy');
 const {
   isValidDateString,
   isValidTimeString,
@@ -18,7 +22,7 @@ const router = express.Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB（サーバー側で自動軽量化）
   fileFilter: (req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) {
@@ -393,7 +397,7 @@ function validateContentPayload(body) {
   if (description.length > 500) {
     return { error: '体験内容は500文字以内で入力してください。' };
   }
-  if (image_url && !/^(https?:\/\/|\/uploads\/)/i.test(image_url)) {
+  if (image_url && !/^(https?:\/\/|\/uploads\/|\/api\/media\/content-image\/)/i.test(image_url)) {
     return { error: '写真URLは http:// または https:// で始まるURLを指定してください。' };
   }
 
@@ -415,7 +419,199 @@ function validateContentPayload(body) {
 router.get('/contents', async (req, res, next) => {
   try {
     const contents = await db.listContents({ activeOnly: false });
-    res.json({ contents });
+    const enriched = contents.map((c) => ({
+      ...c,
+      display_image_url: imageProxy.toAppImageUrl(c.image_url),
+      is_supabase_image: Boolean(imageProxy.parseSupabaseStorageContentImage(c.image_url)),
+    }));
+    res.json({ contents: enriched });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 既存商材写真の一括軽量化（WebP圧縮・Cache-Control付与・旧重いファイル削除）
+router.post('/contents/optimize-images', async (req, res, next) => {
+  try {
+    const contents = await db.listContents({ activeOnly: false });
+    const localUploadsDir = path.join(__dirname, '..', '..', 'public', 'uploads');
+    const details = [];
+    let totalChecked = 0;
+    let optimizedCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    let totalBeforeBytes = 0;
+    let totalAfterBytes = 0;
+
+    function guessMime(name) {
+      const lower = String(name || '').toLowerCase();
+      if (lower.endsWith('.webp')) return 'image/webp';
+      if (lower.endsWith('.png')) return 'image/png';
+      if (lower.endsWith('.gif')) return 'image/gif';
+      if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+      return 'application/octet-stream';
+    }
+
+    for (const c of contents) {
+      const rawUrl = String(c.image_url || '').trim();
+      if (!rawUrl) continue;
+
+      const supaParsed = imageProxy.parseSupabaseStorageContentImage(rawUrl);
+      const isLocalUpload = !db.isSupabaseMode && /^\/uploads\/[A-Za-z0-9._-]+$/.test(rawUrl);
+      if (!supaParsed && !isLocalUpload) {
+        continue;
+      }
+
+      totalChecked += 1;
+      try {
+        let rawBuffer = null;
+        let detectedMime = '';
+        let fileName = '';
+
+        if (supaParsed) {
+          fileName = supaParsed.fileName;
+          const downloaded = await db.downloadStorageImage(supaParsed.objectPath);
+          if (downloaded && downloaded.buffer && downloaded.buffer.length) {
+            rawBuffer = downloaded.buffer;
+            detectedMime = downloaded.contentType && downloaded.contentType.startsWith('image/')
+              ? downloaded.contentType
+              : guessMime(fileName);
+          } else {
+            const resp = await fetch(rawUrl);
+            if (!resp.ok) {
+              throw new Error(`元画像の取得に失敗しました (HTTP ${resp.status})`);
+            }
+            rawBuffer = Buffer.from(await resp.arrayBuffer());
+            const ct = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+            detectedMime = ct.startsWith('image/') ? ct : guessMime(fileName);
+          }
+        } else {
+          fileName = path.basename(rawUrl);
+          const localPath = path.join(localUploadsDir, fileName);
+          if (!fs.existsSync(localPath)) {
+            throw new Error('ローカル画像ファイルが見つかりません。');
+          }
+          rawBuffer = fs.readFileSync(localPath);
+          detectedMime = guessMime(fileName);
+        }
+
+        const beforeBytes = rawBuffer.length;
+        totalBeforeBytes += beforeBytes;
+
+        const isAlreadySmallWebp =
+          (detectedMime === 'image/webp' || fileName.toLowerCase().endsWith('.webp')) &&
+          beforeBytes <= imageOptimizer.SKIP_OPTIMIZE_MAX_BYTES;
+
+        if (isAlreadySmallWebp || detectedMime === 'image/gif') {
+          totalAfterBytes += beforeBytes;
+          skippedCount += 1;
+          details.push({
+            id: c.id,
+            title: c.title,
+            status: 'skipped',
+            beforeBytes,
+            afterBytes: beforeBytes,
+            reason: detectedMime === 'image/gif' ? 'GIF画像は対象外' : 'すでに軽量化済み',
+          });
+          continue;
+        }
+
+        const opt = await imageOptimizer.optimizeImage(rawBuffer, {
+          mimetype: detectedMime,
+          originalname: fileName,
+        });
+
+        const isWebpInput = detectedMime === 'image/webp' || fileName.toLowerCase().endsWith('.webp');
+        const minSavingsRatio = isWebpInput ? 0.9 : 1; // すでにWebPの場合は10%以上軽くなるときのみ再保存（画質劣化・無限再圧縮防止）
+        const shouldReplace =
+          opt.optimized &&
+          (opt.optimizedBytes < beforeBytes * minSavingsRatio ||
+            (!isWebpInput && opt.mimetype === 'image/webp'));
+
+        if (!shouldReplace) {
+          totalAfterBytes += beforeBytes;
+          skippedCount += 1;
+          details.push({
+            id: c.id,
+            title: c.title,
+            status: 'skipped',
+            beforeBytes,
+            afterBytes: beforeBytes,
+            reason: 'これ以上小さくならないため維持',
+          });
+          continue;
+        }
+
+        const baseName = path.basename(fileName, path.extname(fileName));
+        const uploaded = await db.uploadImage({
+          buffer: opt.buffer,
+          originalname: `${baseName}${opt.ext}`,
+          mimetype: opt.mimetype,
+        });
+
+        await db.updateContent(c.id, {
+          title: c.title,
+          image_url: uploaded.url,
+          price: c.price,
+          min_people_per_group: c.min_people_per_group,
+          max_people_per_group: c.max_people_per_group,
+          description: c.description,
+          default_time_slots: c.default_time_slots,
+          is_active: c.is_active,
+          sort_order: c.sort_order,
+        });
+
+        if (supaParsed) {
+          await db.deleteStorageImage(supaParsed.objectPath);
+          imageProxy.invalidateCachedContentImage(supaParsed.fileName);
+        } else if (isLocalUpload) {
+          const oldLocalPath = path.join(localUploadsDir, fileName);
+          if (fs.existsSync(oldLocalPath)) {
+            try {
+              fs.unlinkSync(oldLocalPath);
+            } catch (unlinkErr) {
+              console.warn('[LOCAL IMAGE DELETE WARN]', oldLocalPath, unlinkErr.message);
+            }
+          }
+        }
+
+        totalAfterBytes += opt.optimizedBytes;
+        optimizedCount += 1;
+        details.push({
+          id: c.id,
+          title: c.title,
+          status: 'optimized',
+          beforeBytes,
+          afterBytes: opt.optimizedBytes,
+          savedPercent: beforeBytes > 0 ? Math.round(((beforeBytes - opt.optimizedBytes) / beforeBytes) * 100) : 0,
+        });
+      } catch (itemErr) {
+        failedCount += 1;
+        details.push({
+          id: c.id,
+          title: c.title,
+          status: 'failed',
+          error: itemErr.message,
+        });
+      }
+    }
+
+    const savedPercent =
+      totalBeforeBytes > 0
+        ? Math.max(0, Math.round(((totalBeforeBytes - totalAfterBytes) / totalBeforeBytes) * 100))
+        : 0;
+
+    res.json({
+      totalChecked,
+      optimizedCount,
+      skippedCount,
+      failedCount,
+      totalBeforeBytes,
+      totalAfterBytes,
+      savedPercent,
+      sharpAvailable: imageOptimizer.isSharpAvailable(),
+      details,
+    });
   } catch (err) {
     next(err);
   }
@@ -492,7 +688,7 @@ router.delete('/contents/:id', async (req, res, next) => {
   }
 });
 
-// 画像アップロード（Supabase Storage）
+// 画像アップロード（自動WebP軽量化 + Supabase Storage）
 router.post('/upload', (req, res, next) => {
   upload.single('image')(req, res, async (err) => {
     if (err) {
@@ -502,12 +698,29 @@ router.post('/upload', (req, res, next) => {
       return res.status(400).json({ error: '画像ファイルを選択してください。' });
     }
     try {
-      const result = await db.uploadImage({
-        buffer: req.file.buffer,
-        originalname: req.file.originalname,
+      const opt = await imageOptimizer.optimizeImage(req.file.buffer, {
         mimetype: req.file.mimetype,
+        originalname: req.file.originalname,
       });
-      res.status(201).json(result);
+      const baseName = path.basename(req.file.originalname || 'image', path.extname(req.file.originalname || ''));
+      const result = await db.uploadImage({
+        buffer: opt.buffer,
+        originalname: `${baseName}${opt.ext}`,
+        mimetype: opt.mimetype,
+      });
+      const savedPercent =
+        opt.originalBytes > 0
+          ? Math.max(0, Math.round(((opt.originalBytes - opt.optimizedBytes) / opt.originalBytes) * 100))
+          : 0;
+
+      res.status(201).json({
+        ...result,
+        display_url: imageProxy.toAppImageUrl(result.url),
+        original_bytes: opt.originalBytes,
+        optimized_bytes: opt.optimizedBytes,
+        saved_percent: savedPercent,
+        optimized: opt.optimized,
+      });
     } catch (uploadErr) {
       next(uploadErr);
     }
